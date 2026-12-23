@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rundown Simpel</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script>
+    tailwind.config = { darkMode: 'class' };
+  </script>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen antialiased">
+  <div class="max-w-6xl mx-auto px-4 py-6 space-y-4">
+    <!-- Header & Controls -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex-1 min-w-[200px]">
+        <input id="eventTitle" type="text" placeholder="Nama Acara..." class="w-full text-xl sm:text-2xl font-bold bg-transparent border-b border-transparent focus:border-indigo-500 focus:outline-none py-1" />
+        <p id="statusText" class="text-xs text-slate-500 dark:text-slate-400">Tersimpan otomatis di browser</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="addRowBtn" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium">+ Baris</button>
+        <button id="exportBtn" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium">Ekspor .xlsx</button>
+        <button id="pickFileBtn" class="px-3 py-2 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs sm:text-sm">Pilih File</button>
+        <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs sm:text-sm cursor-pointer select-none">
+          <input id="autoExcelToggle" type="checkbox" class="accent-emerald-500" />
+          <span>Auto-Update Excel</span>
+        </label>
+        <button id="themeBtn" class="px-3 py-2 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-sm">🌓</button>
+      </div>
+    </div>
+
+    <!-- Editable Table -->
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+      <table class="w-full text-left border-collapse min-w-[780px] text-sm">
+        <thead>
+          <tr class="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/50">
+            <th class="p-2.5 w-40">Waktu (Mulai - Selesai)</th>
+            <th class="p-2.5 w-48">Sesi / Acara</th>
+            <th class="p-2.5">Tujuan</th>
+            <th class="p-2.5">Catatan / Lainnya</th>
+            <th class="p-2.5 w-28 text-center">Gambar</th>
+            <th class="p-2.5 w-20 text-center">Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="tbody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Lightbox -->
+  <div id="lightbox" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onclick="this.classList.add('hidden')">
+    <img id="lightboxImg" src="" alt="Preview" class="max-h-[85vh] max-w-full rounded-lg shadow-2xl" />
+  </div>
+
+  <script>
+    const KEY = 'rundown_simpel_v1';
+    const THEME_KEY = 'rundown_simpel_theme';
+
+    let state = {
+      title: 'Rundown Acara',
+      autoExcel: false,
+      rows: [
+        { id: crypto.randomUUID(), start: '08:00', end: '08:30', session: 'Registrasi', goal: 'Pendataan peserta', notes: 'Meja depan', image: '' },
+        { id: crypto.randomUUID(), start: '08:30', end: '09:00', session: 'Pembukaan', goal: 'Sambutan pembuka', notes: 'Cek mic', image: '' }
+      ]
+    };
+
+    let fileHandle = null;
+    let syncTimer = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function setStatus(msg) {
+      $('statusText').textContent = msg;
+    }
+
+    function save(triggerExcel = true) {
+      try {
+        localStorage.setItem(KEY, JSON.stringify(state));
+        setStatus('Tersimpan otomatis • ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      } catch {
+        setStatus('Penyimpanan penuh (gambar terlalu besar)');
+      }
+      if (triggerExcel && state.autoExcel) {
+        clearTimeout(syncTimer);
+        syncTimer = setTimeout(() => exportExcel(true), 1200);
+      }
+    }
+
+    function load() {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      if (savedTheme === 'light') document.documentElement.classList.remove('dark');
+      try {
+        const raw = localStorage.getItem(KEY);
+        if (raw) state = { ...state, ...JSON.parse(raw) };
+      } catch {}
+    }
+
+    function render() {
+      $('eventTitle').value = state.title || '';
+      $('autoExcelToggle').checked = !!state.autoExcel;
+      const tbody = $('tbody');
+      tbody.innerHTML = '';
+
+      state.rows.forEach((row) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="p-2">
+            <div class="flex items-center gap-1">
+              <input type="time" value="${row.start}" data-field="start" class="w-full px-1.5 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs" />
+              <span class="text-slate-400">-</span>
+              <input type="time" value="${row.end}" data-field="end" class="w-full px-1.5 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs" />
+            </div>
+          </td>
+          <td class="p-2"><input type="text" value="${escapeAttr(row.session)}" data-field="session" placeholder="Nama sesi" class="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700" /></td>
+          <td class="p-2"><input type="text" value="${escapeAttr(row.goal)}" data-field="goal" placeholder="Tujuan sesi" class="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700" /></td>
+          <td class="p-2"><input type="text" value="${escapeAttr(row.notes)}" data-field="notes" placeholder="Catatan / PIC / lokasi" class="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700" /></td>
+          <td class="p-2 text-center">
+            <div class="flex items-center justify-center gap-1.5">
+              ${row.image ? `<img src="${row.image}" class="w-9 h-9 rounded object-cover border border-slate-300 dark:border-slate-700 cursor-pointer img-preview" title="Klik untuk perbesar" />` : ''}
+              <label class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs cursor-pointer">
+                ${row.image ? 'Ganti' : 'Upload'}
+                <input type="file" accept="image/*" class="hidden img-upload" />
+              </label>
+            </div>
+          </td>
+          <td class="p-2 text-center">
+            <button type="button" class="px-2 py-1 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 text-xs del-btn">Hapus</button>
+          </td>
+        `;
+
+        tr.querySelectorAll('input[data-field]').forEach((inp) => {
+          inp.addEventListener('input', (e) => {
+            row[inp.dataset.field] = e.target.value;
+            save();
+          });
+        });
+
+        const imgUpload = tr.querySelector('.img-upload');
+        imgUpload.addEventListener('change', (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            row.image = ev.target.result;
+            save();
+            render();
+          };
+          reader.readAsDataURL(file);
+        });
+
+        const preview = tr.querySelector('.img-preview');
+        if (preview) {
+          preview.addEventListener('click', () => {
+            $('lightboxImg').src = row.image;
+            $('lightbox').classList.remove('hidden');
+          });
+        }
+
+        tr.querySelector('.del-btn').addEventListener('click', () => {
+          state.rows = state.rows.filter((r) => r.id !== row.id);
+          save();
+          render();
+        });
+
+        tbody.appendChild(tr);
+      });
+    }
+
+    function escapeAttr(v) {
+      return String(v || '').replace(/"/g, '&quot;');
+    }
+
+    function buildWorkbook() {
+      const data = [
+        ['Acara', state.title || 'Rundown Acara'],
+        [],
+        ['No', 'Mulai', 'Selesai', 'Sesi / Acara', 'Tujuan', 'Catatan / Lainnya', 'Gambar']
+      ];
+      state.rows.forEach((r, i) => {
+        data.push([i + 1, r.start, r.end, r.session, r.goal, r.notes, r.image ? 'Ada gambar' : '-']);
+      });
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet(data);
+      XLSX.utils.book_append_sheet(wb, ws, 'Rundown');
+      return wb;
+    }
+
+    function fileName() {
+      const slug = (state.title || 'rundown').toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+      return `${slug || 'rundown'}.xlsx`;
+    }
+
+    async function exportExcel(isAuto = false) {
+      const wb = buildWorkbook();
+      try {
+        if (fileHandle?.createWritable) {
+          const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+          const writable = await fileHandle.createWritable();
+          await writable.write(new Blob([buf]));
+          await writable.close();
+          setStatus((isAuto ? 'Auto-update Excel: ' : 'Tersimpan ke ') + fileHandle.name);
+          return;
+        }
+      } catch {
+        fileHandle = null;
+      }
+      XLSX.writeFile(wb, fileName());
+      setStatus((isAuto ? 'Auto-update mengunduh ' : 'Diekspor: ') + fileName());
+    }
+
+    $('eventTitle').addEventListener('input', (e) => {
+      state.title = e.target.value;
+      save();
+    });
+
+    $('addRowBtn').addEventListener('click', () => {
+      const last = state.rows[state.rows.length - 1];
+      state.rows.push({
+        id: crypto.randomUUID(),
+        start: last?.end || '09:00',
+        end: '09:30',
+        session: '',
+        goal: '',
+        notes: '',
+        image: ''
+      });
+      save();
+      render();
+    });
+
+    $('exportBtn').addEventListener('click', () => exportExcel(false));
+
+    $('pickFileBtn').addEventListener('click', async () => {
+      if (!window.showSaveFilePicker) {
+        setStatus('Browser tidak mendukung pilih file lokal; akan mengunduh otomatis.');
+        return;
+      }
+      try {
+        fileHandle = await window.showSaveFilePicker({
+          suggestedName: fileName(),
+          types: [{ description: 'Excel (.xlsx)', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } }]
+        });
+        setStatus('Terhubung ke ' + fileHandle.name);
+        if (state.autoExcel) exportExcel(true);
+      } catch {}
+    });
+
+    $('autoExcelToggle').addEventListener('change', (e) => {
+      state.autoExcel = e.target.checked;
+      save(false);
+      if (state.autoExcel) exportExcel(true);
+    });
+
+    $('themeBtn').addEventListener('click', () => {
+      const isDark = document.documentElement.classList.toggle('dark');
+      localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+    });
+
+    load();
+    render();
+  </script>
+</body>
+</html>
